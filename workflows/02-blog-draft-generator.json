@@ -1,0 +1,1088 @@
+{
+  "name": "02 - Blog draft generator (Claude + Grok Imagine to WordPress draft)",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "videoTitle"
+            },
+            {
+              "name": "channelTitle"
+            },
+            {
+              "name": "publishedAt"
+            },
+            {
+              "name": "transcriptDocId"
+            },
+            {
+              "name": "xPacketDocId"
+            }
+          ]
+        }
+      },
+      "id": "node-receive-from-x-workflow",
+      "name": "Receive from X Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -720,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rate gate disabled per request on 2026-06-16. Every triggered run proceeds and produces a WordPress draft.\n// Drafts are the filter; nothing auto-publishes. To re-add throttling later, restore the publish-day,\n// 2-day spacing, and weekly-cap logic from version history.\nreturn [{ json: { proceed: true, reason: 'Rate gate disabled' } }];"
+      },
+      "id": "node-rate-gate",
+      "name": "Rate Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.proceed }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "node-should-publish",
+      "name": "Should Publish?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        144
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-skip-rate-gate",
+      "name": "Skip - Rate Gate",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('Receive from X Workflow').first().json;\nreturn [{ json: {\n  videoTitle: meta.videoTitle || '',\n  channelTitle: meta.channelTitle || '',\n  publishedAt: meta.publishedAt || '',\n  transcriptDocId: meta.transcriptDocId || '',\n  xPacketDocId: meta.xPacketDocId || ''\n} }];"
+      },
+      "id": "node-step-1-read-seo-signal",
+      "name": "Step 1 - Read SEO Signal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.transcriptDocId }}"
+        },
+        "options": {
+          "binaryPropertyName": "data",
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain"
+            }
+          }
+        }
+      },
+      "id": "node-step-2-download-transcript",
+      "name": "Step 2 - Download Transcript",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        240,
+        144
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_OAUTH2",
+          "name": "YOUR_GOOGLE_DRIVE_OAUTH2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "transcriptText",
+        "options": {}
+      },
+      "id": "node-step-2b-extract-transcript",
+      "name": "Step 2b - Extract Transcript",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Step 1 - Read SEO Signal').first().json.xPacketDocId }}"
+        },
+        "options": {
+          "binaryPropertyName": "data",
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain"
+            }
+          }
+        }
+      },
+      "id": "node-step-3-download-x-packet",
+      "name": "Step 3 - Download X Packet",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        720,
+        144
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_OAUTH2",
+          "name": "YOUR_GOOGLE_DRIVE_OAUTH2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "xPacketText",
+        "options": {}
+      },
+      "id": "node-step-3b-extract-x-packet",
+      "name": "Step 3b - Extract X Packet",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const transcriptText = $('Step 2b - Extract Transcript').first().json.transcriptText || '';\nconst xPacketText = $json.xPacketText || '';\nconst meta = $('Step 1 - Read SEO Signal').first().json;\nconst angleMatch = xPacketText.match(/STEP\\s*1\\s*:?\\s*ANGLE\\**\\s*([\\s\\S]*?)(?=\\*\\*STEP\\s*2|\\n#|---)/i);\nconst chosenAngle = angleMatch ? angleMatch[1].trim() : '';\nconst hooksMatch = xPacketText.match(/# Hook Variations([\\s\\S]*?)(?=# Internal Caution|# Reference|GROK IMAGINE|$)/i);\nconst hookVariations = hooksMatch ? hooksMatch[1].trim() : '';\nreturn [{ json: {\n  videoTitle: meta.videoTitle,\n  channelTitle: meta.channelTitle,\n  publishedAt: meta.publishedAt,\n  transcriptText,\n  xPacketText,\n  chosenAngle,\n  hookVariations\n} }];"
+      },
+      "id": "node-step-4-combine-inputs",
+      "name": "Step 4 - Combine Inputs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are the editorial voice for <<BRAND_NAME>>. Audience: <<TARGET_AUDIENCE>>. Brand voice: <<BRAND_VOICE>>. Compliance rules: <<COMPLIANCE_RULES>>. Attribution policy: <<ATTRIBUTION_POLICY, e.g. credit the source, or only run this on sources you own or have permission to repurpose>>.",
+              "role": "assistant"
+            },
+            {
+              "content": "=You are writing a blog post for <<BLOG_DOMAIN>>.\n\nSOURCE MATERIAL (transcript):\n{{ $json.transcriptText }}\n\n---\n\nCHOSEN ANGLE (controlling idea, the entire article executes this):\n{{ $json.chosenAngle }}\n\n---\n\nVALIDATED HOOK VARIATIONS (use the strongest one to open the introduction, adapted into article prose):\n{{ $json.hookVariations }}\n\n---\n\nREADER PROFILE: <<READER_PROFILE>>\n\nVOICE RULES: <<VOICE_RULES: sentence length, banned phrases, punctuation rules>>\n\nCATEGORY ASSIGNMENT: assign exactly one, output as the final line: CATEGORY: [slug]\n- topic-a\n- topic-b\n- topic-c\n\nSTRUCTURE:\n- Introduction, 60 to 90 words, prose only, built from the strongest hook.\n- 3 main sections, each with an h2 that states what the section teaches (direct, search-friendly, no questions).\n- Each section: 2 to 4 short paragraphs (max 4 sentences each) followed by at least one list (ul for parallel items, ol for sequences, minimum 3 items).\n- Close with 60 to 90 words. Lead with one specific action the reader can take within 24 hours, framed as something to test and observe. Prose only, no pitch, no restatement.\n\nFORMATTING: HTML only, no markdown, no code fences. Use only p, h2, h3, strong, em, ul, ol, li. No html/body wrapper tags. Target 750 to 1,600 words depending on source richness. Do not pad.\nFinal line must be exactly: CATEGORY: [slug]"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 3000
+        }
+      },
+      "id": "node-generate-article",
+      "name": "Generate Article",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        416
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPIC_API",
+          "name": "YOUR_ANTHROPIC_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const blocks = $json.content || [];\nconst fullText = blocks.filter(b => b.type === 'text').map(b => b.text).join('\\n');\nconst categoryMatch = fullText.match(/CATEGORY:\\s*([a-z-]+)\\s*$/im);\nconst categorySlug = categoryMatch ? categoryMatch[1].trim() : 'topic-a';\nconst articleHtml = fullText.replace(/\\nCATEGORY:\\s*[a-z-]+\\s*$/im, '').trim();\nconst categoryMap = { 'topic-a': 1, 'topic-b': 2, 'topic-c': 3 }; // map your own slugs to WordPress category IDs\nconst categoryId = categoryMap[categorySlug] || 1;\nreturn [{ json: { articleHtml, categorySlug, categoryId } }];"
+      },
+      "id": "node-parse-article",
+      "name": "Parse Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Write an SEO-optimized blog post title for <<BRAND_NAME>>.\n\nPRIMARY TOPIC (find the core keyword in this source title and anchor the blog title to it; do not copy it verbatim):\n{{ $('Step 1 - Read SEO Signal').first().json.videoTitle }}\n\nCONTROLLING ANGLE (what the article argues):\n{{ $('Step 4 - Combine Inputs').first().json.chosenAngle }}\n\nARTICLE OPENING (the title must match what the article delivers):\n{{ $('Parse Article').first().json.articleHtml.substring(0, 800) }}\n\nCATEGORY: {{ $('Parse Article').first().json.categorySlug }}\n\nREQUIREMENTS:\n- The primary subject keyword appears in the first two or three words.\n- 50 to 60 characters, 5 to 9 words, Title Case.\n- Lead with the term a reader would actually type. Sharp and specific, not generic.\n- Do not prefix with the brand name. <<BANNED_TITLE_WORDS>>\n\nOutput only the title. Nothing else."
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 100
+        }
+      },
+      "id": "node-generate-title",
+      "name": "Generate Title",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        -224,
+        416
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPIC_API",
+          "name": "YOUR_ANTHROPIC_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const titleBlocks = $json.content || [];\nconst title = (titleBlocks.find(b => b.type === 'text') || {}).text || '';\nconst slug = title.toLowerCase().replace(/[^\\w\\s-]/g, '').trim().replace(/\\s+/g, '-').replace(/-+/g, '-');\nreturn [{ json: { title, slug } }];"
+      },
+      "id": "node-generate-slug",
+      "name": "Generate Slug",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "title": "={{ $json.title }}",
+        "additionalFields": {
+          "content": "={{ $('Parse Article').first().json.articleHtml }}",
+          "slug": "={{ $json.slug }}",
+          "status": "draft",
+          "categories": [
+            "={{ $('Parse Article').first().json.categoryId }}"
+          ]
+        }
+      },
+      "id": "node-add-draft-to-wp",
+      "name": "Add Draft to WP",
+      "type": "n8n-nodes-base.wordpress",
+      "typeVersion": 1,
+      "position": [
+        256,
+        416
+      ],
+      "credentials": {
+        "wordpressApi": {
+          "id": "YOUR_WORDPRESS_API",
+          "name": "YOUR_WORDPRESS_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Create SEO meta title and meta description for this blog post.\n\nRules: meta title 55 characters max, meta description 150 characters max. No quotation marks, no markdown. Write for <<TARGET_AUDIENCE>>. Return exactly two lines, nothing else.\n\nFormat:\nMETATITLE: [text]\nMETADESCRIPTION: [text]\n\nTitle: {{ $('Generate Slug').first().json.title }}\nCategory: {{ $('Parse Article').first().json.categorySlug }}\nChosen angle: {{ $('Step 4 - Combine Inputs').first().json.chosenAngle }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 200
+        }
+      },
+      "id": "node-generate-seo-meta",
+      "name": "Generate SEO Meta",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        448,
+        416
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPIC_API",
+          "name": "YOUR_ANTHROPIC_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const blocks = $json.content || [];\nconst text = (blocks.find(b => b.type === 'text') || {}).text || '';\nconst metatitle = (text.match(/METATITLE:\\s*(.+)/i) || [])[1]?.trim() || '';\nconst metadescription = (text.match(/METADESCRIPTION:\\s*(.+)/i) || [])[1]?.trim() || '';\nreturn [{ json: { metatitle, metadescription } }];"
+      },
+      "id": "node-parse-seo-meta",
+      "name": "Parse SEO Meta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR_WORDPRESS_DOMAIN/wp-json/wp/v2/posts/{{ $('Add Draft to WP').first().json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "wordpressApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ meta: { _genesis_title: $('Parse SEO Meta').item.json.metatitle, _genesis_description: $('Parse SEO Meta').item.json.metadescription } }) }}",
+        "options": {}
+      },
+      "id": "node-update-wp-seo-meta",
+      "name": "Update WP SEO Meta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        976,
+        416
+      ],
+      "credentials": {
+        "wordpressApi": {
+          "id": "YOUR_WORDPRESS_API",
+          "name": "YOUR_WORDPRESS_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.x.ai/v1/images/generations",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'grok-imagine-image-quality', prompt: (($('Generate Blog Image Prompt').first().json.content || []).find(b => b.type === 'text') || {}).text || '', n: 1 }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "node-generate-image",
+      "name": "Generate Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1504,
+        416
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_XAI_API_KEY",
+          "name": "YOUR_XAI_API_KEY"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.data[0].url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "node-download-image",
+      "name": "Download Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -704,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.item.json;\nconst binary = $input.item.binary?.data;\nif (!binary) throw new Error('No binary file found.');\nconst slug = $('Generate Slug').first().json.slug || 'blog-image';\nreturn { json: item, binary: { data: { ...binary, fileName: slug + '.jpg', mimeType: 'image/jpeg', fileExtension: 'jpg' } } };"
+      },
+      "id": "node-rename-image",
+      "name": "Rename Image",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR_WORDPRESS_DOMAIN/wp-json/wp/v2/media",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "wordpressApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Disposition",
+              "value": "=attachment; filename=\"{{ $('Generate Slug').first().json.slug }}.jpg\""
+            },
+            {
+              "name": "Content-Type",
+              "value": "image/jpeg"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {}
+      },
+      "id": "node-upload-image-to-wp",
+      "name": "Upload Image to WP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -288,
+        640
+      ],
+      "credentials": {
+        "wordpressApi": {
+          "id": "YOUR_WORDPRESS_API",
+          "name": "YOUR_WORDPRESS_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR_WORDPRESS_DOMAIN/wp-json/wp/v2/posts/{{ $('Add Draft to WP').first().json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "wordpressApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ featured_media: $json.id }) }}",
+        "options": {}
+      },
+      "id": "node-set-featured-image",
+      "name": "Set Featured Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -48,
+        640
+      ],
+      "credentials": {
+        "wordpressApi": {
+          "id": "YOUR_WORDPRESS_API",
+          "name": "YOUR_WORDPRESS_API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "YouTube Blog Posts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $now.format('MM/dd/yyyy') }}",
+            "Video Title": "={{ $('Step 1 - Read SEO Signal').first().json.videoTitle }}",
+            "Channel": "={{ $('Step 1 - Read SEO Signal').first().json.channelTitle }}",
+            "Blog Title": "={{ $('Generate Slug').first().json.title }}",
+            "Category": "={{ $('Parse Article').first().json.categorySlug }}",
+            "WP Post ID": "={{ $('Add Draft to WP').first().json.id }}",
+            "WP URL": "={{ $('Add Draft to WP').first().json.link }}",
+            "Slug": "={{ $('Generate Slug').first().json.slug }}",
+            "Meta Title": "={{ $('Parse SEO Meta').first().json.metatitle }}",
+            "Meta Description": "={{ $('Parse SEO Meta').first().json.metadescription }}",
+            "Chosen Angle": "={{ $('Step 4 - Combine Inputs').first().json.chosenAngle }}",
+            "SEO Signal Week": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Video Title",
+              "displayName": "Video Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Channel",
+              "displayName": "Channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Blog Title",
+              "displayName": "Blog Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "WP Post ID",
+              "displayName": "WP Post ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "WP URL",
+              "displayName": "WP URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Slug",
+              "displayName": "Slug",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Meta Title",
+              "displayName": "Meta Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Meta Description",
+              "displayName": "Meta Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Chosen Angle",
+              "displayName": "Chosen Angle",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "SEO Signal Week",
+              "displayName": "SEO Signal Week",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "node-log-to-google-sheets",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        192,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_OAUTH2",
+          "name": "YOUR_GOOGLE_SHEETS_OAUTH2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst now = Date.now();\nconst existing = staticData.postTimestamps || [];\nconst cutoff = now - (8 * 86400000);\nstaticData.postTimestamps = [...existing.filter(ts => ts >= cutoff), now];\nstaticData.lastPostTs = now;\nreturn $input.all();"
+      },
+      "id": "node-update-rate-gate-state",
+      "name": "Update Rate Gate State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL",
+        "subject": "=Blog Draft Ready: {{ $('Generate Slug').first().json.title }}",
+        "message": "=<p><strong>New blog draft published to WordPress.</strong></p><table style=\"border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;\"><tr><td style=\"padding:6px 12px;color:#666;\">Blog Title</td><td style=\"padding:6px 12px;\"><strong>{{ $('Generate Slug').first().json.title }}</strong></td></tr><tr><td style=\"padding:6px 12px;color:#666;\">Source Video</td><td style=\"padding:6px 12px;\">{{ $('Step 1 - Read SEO Signal').first().json.videoTitle }}</td></tr><tr><td style=\"padding:6px 12px;color:#666;\">Category</td><td style=\"padding:6px 12px;\">{{ $('Parse Article').first().json.categorySlug }}</td></tr><tr><td style=\"padding:6px 12px;color:#666;\">Chosen Angle</td><td style=\"padding:6px 12px;\">{{ $('Step 4 - Combine Inputs').first().json.chosenAngle }}</td></tr><tr><td style=\"padding:6px 12px;color:#666;\">View Draft</td><td style=\"padding:6px 12px;\"><a href=\"{{ $('Add Draft to WP').first().json.link }}\">Preview</a></td></tr><tr><td style=\"padding:6px 12px;color:#666;\">Edit in WP</td><td style=\"padding:6px 12px;\"><a href=\"https://YOUR_WORDPRESS_DOMAIN/wp-admin/post.php?post={{ $('Add Draft to WP').first().json.id }}&action=edit\">Edit Draft</a></td></tr></table>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "node-email-notification",
+      "name": "Email Notification",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        640
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_OAUTH2",
+          "name": "YOUR_GMAIL_OAUTH2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "messages": {
+          "values": [
+            {
+              "content": "=You are writing an image generation prompt for a featured blog image on <<BLOG_DOMAIN>>. The image must be a premium editorial photograph that visually confirms what the article is about.\n\nARTICLE SUBJECT:\n{{ $('Parse Article').first().json.categorySlug }}\n\nARTICLE ANGLE:\n{{ $('Step 4 - Combine Inputs').first().json.chosenAngle }}\n\nARTICLE OPENING (first 600 characters):\n{{ $('Parse Article').first().json.articleHtml.replace(/<[^>]+>/g, ' ').substring(0, 600) }}\n\nWrite one image generation prompt, two to four sentences, describing a specific physical scene or object directly connected to what the article is about. Be literal and concrete: describe something a camera could photograph, not a concept. Prefer one simple object photographed beautifully over a composite scene.\n\nMANDATORY CONSTRAINTS:\n- Premium editorial quality, not stock photo\n- Natural or studio light with depth and shadow\n- <<PALETTE>>\n- Minimal composition, one clear subject\n- No people, faces or hands\n- No text, overlays, labels or charts\n- <<DOMAIN_SPECIFIC_EXCLUSIONS>>\n\nOutput only the image prompt. No preamble."
+            }
+          ]
+        },
+        "modelId": {
+          "__rl": true,
+          "cachedResultName": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "value": "claude-haiku-4-5-20251001"
+        },
+        "options": {
+          "maxTokens": 300
+        }
+      },
+      "id": "node-generate-blog-image-prompt",
+      "name": "Generate Blog Image Prompt",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1184,
+        416
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPIC_API",
+          "name": "YOUR_ANTHROPIC_API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive from X Workflow": {
+      "main": [
+        [
+          {
+            "node": "Rate Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Gate": {
+      "main": [
+        [
+          {
+            "node": "Should Publish?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Publish?": {
+      "main": [
+        [
+          {
+            "node": "Step 1 - Read SEO Signal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip - Rate Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 1 - Read SEO Signal": {
+      "main": [
+        [
+          {
+            "node": "Step 2 - Download Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 2 - Download Transcript": {
+      "main": [
+        [
+          {
+            "node": "Step 2b - Extract Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 2b - Extract Transcript": {
+      "main": [
+        [
+          {
+            "node": "Step 3 - Download X Packet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 3 - Download X Packet": {
+      "main": [
+        [
+          {
+            "node": "Step 3b - Extract X Packet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 3b - Extract X Packet": {
+      "main": [
+        [
+          {
+            "node": "Step 4 - Combine Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step 4 - Combine Inputs": {
+      "main": [
+        [
+          {
+            "node": "Generate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Article": {
+      "main": [
+        [
+          {
+            "node": "Parse Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Article": {
+      "main": [
+        [
+          {
+            "node": "Generate Title",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Title": {
+      "main": [
+        [
+          {
+            "node": "Generate Slug",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Slug": {
+      "main": [
+        [
+          {
+            "node": "Add Draft to WP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Draft to WP": {
+      "main": [
+        [
+          {
+            "node": "Generate SEO Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate SEO Meta": {
+      "main": [
+        [
+          {
+            "node": "Parse SEO Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse SEO Meta": {
+      "main": [
+        [
+          {
+            "node": "Update WP SEO Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image": {
+      "main": [
+        [
+          {
+            "node": "Download Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Image": {
+      "main": [
+        [
+          {
+            "node": "Rename Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rename Image": {
+      "main": [
+        [
+          {
+            "node": "Upload Image to WP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Image to WP": {
+      "main": [
+        [
+          {
+            "node": "Set Featured Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Featured Image": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Update Rate Gate State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Rate Gate State": {
+      "main": [
+        [
+          {
+            "node": "Email Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update WP SEO Meta": {
+      "main": [
+        [
+          {
+            "node": "Generate Blog Image Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Blog Image Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
